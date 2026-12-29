@@ -7,13 +7,11 @@ namespace MarrowFusion.Epic;
 
 internal class EOSAuth : EOSInterface
 {
-    private const string NotificationTag = "EpicGamesAuth";
-    
     internal EOSRuntime Runtime;
     internal AuthInterface AuthInterface;
     internal EpicAccountId LocalAccountId;
     
-    private EpicWebAPI webAPI = new EpicWebAPI();
+    private Notification pinNotification;
     
     internal EOSAuth(EOSRuntime eosRuntime, AuthInterface authInterface)
     {
@@ -28,176 +26,117 @@ internal class EOSAuth : EOSInterface
     
     private async Task<bool> LoginAsync()
     {
-        if (await LoginAsync(LoginCredentialType.PersistentAuth))
-            return true;
- 
-        if (PlatformHelper.IsAndroid)
+        var result = await LoginAsync(LoginCredentialType.PersistentAuth);
+        
+        switch (result)
         {
-            string saved = EpicTokenStore.Get();
-            if (saved != null && await LoginAsync(LoginCredentialType.RefreshToken, saved))
-            {
-                SaveRefreshToTokenStore();
+            case Result.Success:
                 return true;
-            }
- 
-            return await LoginWithDeviceCodeAsync();
+            case Result.NoConnection:
+            case Result.TimedOut:
+                return false;
+            case Result.NotFound:
+                break;
+            default:
+                await DeleteAuthAsync();
+                break;
         }
- 
-        return await LoginAsync(LoginCredentialType.AccountPortal);
+        
+        var loginType = PlatformHelper.IsAndroid ? LoginCredentialType.DeviceCode : LoginCredentialType.AccountPortal;
+        
+        result = await LoginAsync(loginType);
+
+        if (result == Result.Success)
+            return true;
+
+        EpicModule.Logger.Log($"{loginType} login failed with result code {result}");
+        return false;
     }
     
-    private Task<bool> LoginAsync(LoginCredentialType type, string token = null)
+    private Task<Result> LoginAsync(LoginCredentialType type)
     {
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<Result>();
  
         var options = new LoginOptions
         {
             Credentials = new Credentials
             {
                 Type = type,
-                Token = token,
+                Token = null,
             },
             ScopeFlags = AuthScopeFlags.BasicProfile | AuthScopeFlags.FriendsList
         };
  
         AuthInterface.Login(ref options, null, (ref LoginCallbackInfo data) =>
         {
-            if (data.ResultCode == Result.Success)
+            if (data.ResultCode == Result.AuthPinGrantCode)
             {
-                LocalAccountId = data.LocalUserId;
-                Notifier.Cancel(NotificationTag);
-                tcs.TrySetResult(true);
+                if (data.PinGrantInfo.HasValue)
+                    OnDeviceCodeInfoReceived(data.PinGrantInfo.Value);
+
                 return;
             }
- 
-            tcs.TrySetResult(false);
+            
+            if (!Common.IsOperationComplete(data.ResultCode))
+                return;
+            
+            CancelPinNotification();
+
+            if (data.ResultCode == Result.Success)
+                LocalAccountId = data.LocalUserId;
+
+            tcs.TrySetResult(data.ResultCode);
         });
  
         return tcs.Task;
     }
     
-    private async Task<bool> LoginWithDeviceCodeAsync()
+    private Task DeleteAuthAsync()
     {
-        try
-        {
-            var device = await webAPI.BeginDeviceAuthAsync();
- 
-            EpicModule.Logger.Log($"URL: {device.VerificationUri}");
-            EpicModule.Logger.Log($"Pin Code: {device.UserCode}");
-            EpicModule.Logger.Log($"Expires in: {device.ExpiresIn}");
- 
-            OnPinCodeReceived(device.VerificationUri, device.UserCode, device.ExpiresIn);
- 
-            var tokens = await webAPI.WaitForDeviceAuthAsync(device);
- 
-            Notifier.Cancel(NotificationTag);
- 
-            if (await LoginAsync(LoginCredentialType.RefreshToken, tokens.RefreshToken))
-            {
-                SaveRefreshToTokenStore();
-                return true;
-            }
-            
-            return false;
-        }
-        catch (TimeoutException)
-        {
-            OnPinCodeExpired();
-            return false;
-        }
-        catch (EpicWebAPIException ex)
-        {
-            EpicModule.Logger.LogException("device code login", ex);
-            EpicModule.Logger.Log($"Response status: {ex.Status}");
-            EpicModule.Logger.Log($"Response body: {ex.ResponseBody}");
-            Notifier.Cancel(NotificationTag);
-            return false;
-        }
-        catch (Exception ex)
-        {
-            EpicModule.Logger.LogException("device code login", ex);
-            Notifier.Cancel(NotificationTag);
-            return false;
-        }
-    }
-
-    private void OnPinCodeReceived(string verificationUri, string userCode, int expiresIn)
-    {
-        var notification = new Notification()
-        {
-            Message = $"Please visit {verificationUri} and enter the code {userCode} to continue logging in.",
-            PopupLength = expiresIn,
-            ShowPopup = true,
-            SaveToMenu = false,
-            Tag = NotificationTag,
-        };
-        
-        Notifier.Send(notification);
-    }
-    
-    private void OnPinCodeExpired()
-    {
-        EpicModule.Logger.Warn("Your login code has expired. Please try logging in again.");
-        
-        Notifier.Cancel(NotificationTag);
-        
-        var notification = new Notification()
-        {
-            Message = "Your login code has expired. Please try logging in again.",
-            ShowPopup = true,
-            SaveToMenu = false,
-            Type = NotificationType.WARNING,
-        };
-        
-        Notifier.Send(notification);
-    }
-    
-    private void SaveRefreshToTokenStore()
-    {
-        if (LocalAccountId == null)
-            return;
- 
-        var options = new CopyUserAuthTokenOptions();
- 
-        if (AuthInterface.CopyUserAuthToken(ref options, LocalAccountId, out Token? token) == Result.Success && token.HasValue)
-        {
-            string refresh = token.Value.RefreshToken;
-            if (!string.IsNullOrEmpty(refresh))
-            {
-                EpicTokenStore.Set(refresh);
-            }
-        }
-    }
-    
-    private void DeleteAuth()
-    {
-        if (PlatformHelper.IsAndroid)
-        {
-            DeleteTokenStore();
-        }
-        else
-        {
-            DeletePersistentAuth();
-        }
-    }
-    
-    private void DeleteTokenStore()
-    {
-        if (LocalAccountId == null)
-            return;
-        
-        EpicTokenStore.Clear();
-    }
-        
-    private void DeletePersistentAuth()
-    {
-        if (LocalAccountId == null)
-            return;
+        var tcs = new TaskCompletionSource<bool>();
         
         var options = new DeletePersistentAuthOptions();
 
-        // Cant just set a null completion callback. thanks epic
-        AuthInterface.DeletePersistentAuth(ref options, null, (ref DeletePersistentAuthCallbackInfo data) => {});
+        AuthInterface.DeletePersistentAuth(ref options, null, (ref DeletePersistentAuthCallbackInfo data) =>
+        {
+            if (!Common.IsOperationComplete(data.ResultCode))
+                return;
+
+            tcs.TrySetResult(data.ResultCode == Result.Success);
+        });
+
+        return tcs.Task;
+    }
+
+    private void OnDeviceCodeInfoReceived(PinGrantInfo info)
+    {
+        string code = info.UserCode?.ToString();
+        string url = info.VerificationURI?.ToString();
+        
+        EpicModule.Logger.Log($"Go to {url} and enter code {code} (expires in {info.ExpiresIn / 60} min)");
+        
+        CancelPinNotification();
+        
+        pinNotification = new Notification
+        {
+            Title = "Epic Games Login",
+            Message = $"Go to {url} and enter code: {code}",
+            Type = NotificationType.INFORMATION,
+            PopupLength = info.ExpiresIn,
+            ShowPopup = true,
+            SaveToMenu = false,
+        };
+        
+        Notifier.Send(pinNotification);
+    }
+    
+    private void CancelPinNotification()
+    {
+        if (pinNotification == null)
+            return;
+
+        Notifier.Cancel(pinNotification);
+        pinNotification = null;
     }
     
     // Used during connect login.
