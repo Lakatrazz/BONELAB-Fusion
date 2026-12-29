@@ -13,7 +13,7 @@ internal class EOSPlatform : EOSInterface
     internal const string ClientSecret  = "SWDxYlWWsEgvmD0o3qAm2RMZoSZzOfYo5yvX/uikH94";
     internal const string SandboxId = "26f32d66d87f4dfeb4a7449b776a41f1";
     internal const string DeploymentId = "f3fdf691aa6c4004abdb1e19665c1429";
-    private const PlatformFlags Flags = PlatformFlags.DisableOverlay | PlatformFlags.DisableSocialOverlay;
+    private const PlatformFlags Flags = PlatformFlags.None;
     
     internal PlatformInterface PlatformInterface;
 

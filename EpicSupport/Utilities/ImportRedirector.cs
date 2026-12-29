@@ -1,7 +1,7 @@
 ﻿using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace MarrowFusion.Epic.Utilities;
+namespace MarrowFusion.Epic;
 
 internal static class ImportRedirector
 {

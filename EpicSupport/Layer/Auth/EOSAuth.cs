@@ -1,5 +1,6 @@
 using Epic.OnlineServices;
 using Epic.OnlineServices.Auth;
+using LabFusion.Data;
 using LabFusion.UI.Popups;
 using LabFusion.Utilities;
 
@@ -26,6 +27,8 @@ internal class EOSAuth : EOSInterface
     
     private async Task<bool> LoginAsync()
     {
+        await CheckForDeleteAuthFile();
+        
         var result = await LoginAsync(LoginCredentialType.PersistentAuth);
         
         switch (result)
@@ -38,7 +41,7 @@ internal class EOSAuth : EOSInterface
             case Result.NotFound:
                 break;
             default:
-                await DeleteAuthAsync();
+                await DeleteSavedAuthAsync();
                 break;
         }
         
@@ -91,7 +94,7 @@ internal class EOSAuth : EOSInterface
         return tcs.Task;
     }
     
-    private Task DeleteAuthAsync()
+    private Task DeleteSavedAuthAsync()
     {
         var tcs = new TaskCompletionSource<bool>();
         
@@ -154,5 +157,18 @@ internal class EOSAuth : EOSInterface
             return token.Value.JsonWebToken;
 
         return null;
+    }
+
+    // Really dumb but I dont have a better idea atm
+    private Task CheckForDeleteAuthFile()
+    {
+        var filePath = PersistentData.GetAbsolutePath("EOS_AUTH_DELETE");
+        if (!File.Exists(filePath))
+            return Task.CompletedTask;
+        else
+        {
+            EpicModule.Logger.Log("Deleting saved auth due to EOS_AUTH_DELETE file existing");
+            return DeleteSavedAuthAsync();
+        }
     }
 }

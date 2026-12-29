@@ -1,7 +1,5 @@
 ﻿using LabFusion.Utilities;
 
-using MarrowFusion.Epic.Utilities;
-
 namespace MarrowFusion.Epic;
 
 public static class EpicResourceManager

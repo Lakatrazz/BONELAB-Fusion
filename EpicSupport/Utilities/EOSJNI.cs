@@ -1,19 +1,14 @@
-﻿using JNISharp.NativeInterface;
+﻿using MelonLoader.Java;
 
 using LabFusion.Data;
 
-using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace MarrowFusion.Epic.Utilities;
+namespace MarrowFusion.Epic;
 
 public static class EOSJNI
 {
-    private static readonly BindingFlags allBindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.GetField | BindingFlags.SetField | BindingFlags.GetProperty | BindingFlags.SetProperty;
-
-    public static bool IsInitialized => javaVM != IntPtr.Zero;
-
-    private static IntPtr javaVM;
+    public static bool IsInitialized { get; private set; } = false;
 
     private static JClass eosSdkClass;
     private static JClass unityPlayerClass;
@@ -61,51 +56,74 @@ public static class EOSJNI
             return;
         }
 
-        if (!TryGetDexAbsolutePath(out var path))
+        try
         {
-            return;
-        }
+            if (!TryGetDexAbsolutePath(out var path))
+            {
+                return;
+            }
 
-        foreach (string dexFile in Directory.GetFiles(path, "*.dex", SearchOption.TopDirectoryOnly))
+            foreach (string dexFile in Directory.GetFiles(path, "*.dex", SearchOption.TopDirectoryOnly))
+            {
+                InjectDex(dexFile);
+            }
+
+            unityPlayerClass = JNI.FindClass("com/unity3d/player/UnityPlayer");
+            eosSdkClass = JNI.FindClass("com/epicgames/mobile/eossdk/EOSSDK");
+
+            InvokeJNIOnLoad();
+            LoadNativeLibrary();
+            InitializeEOS();
+            
+            IsInitialized = true;
+        }
+        catch (Exception e)
         {
-            InjectDex(dexFile);
+            EpicModule.Logger.LogException("EOS JNI Initialization", e);
+            IsInitialized = false;
         }
-
-        eosSdkClass = JNI.FindClass("com/epicgames/mobile/eossdk/EOSSDK");
-
-        LoadJNI();
-        InitializeEOS();
     }
-
-    private static void LoadJNI()
+    
+    private static void InjectDex(string dexPath)
     {
-        ResolveJavaVM();
-        InvokeNativeJNIOnLoad();
-        LoadEOSNativeLibrary();
+        JClass threadClass = JNI.FindClass("java/lang/Thread");
+
+        JMethodID currentThreadMethod = threadClass.GetStaticMethodID("currentThread", "()Ljava/lang/Thread;");
+
+        JObject currentThread = JNI.CallStaticObjectMethod<JObject>(threadClass, currentThreadMethod);
+
+        JMethodID getContextClassLoaderMethod = threadClass.GetMethodID("getContextClassLoader", "()Ljava/lang/ClassLoader;");
+
+        JObject classLoader = JNI.CallObjectMethod<JObject>(currentThread, getContextClassLoaderMethod);
+
+        JObject dexPathString = JNI.NewString(dexPath);
+
+        JClass baseDexClassLoaderClass = JNI.FindClass("dalvik/system/BaseDexClassLoader");
+
+        JFieldID pathListField = baseDexClassLoaderClass.GetFieldID("pathList", "Ldalvik/system/DexPathList;");
+
+        JObject pathList = JNI.GetObjectField<JObject>(classLoader, pathListField);
+
+        JClass dexPathListClass = JNI.FindClass("dalvik/system/DexPathList");
+
+        JMethodID addDexPathMethod = dexPathListClass.GetMethodID("addDexPath", "(Ljava/lang/String;Ljava/io/File;)V");
+        
+        JNI.CallVoidMethod(pathList, addDexPathMethod, new JValue(dexPathString), new JValue(IntPtr.Zero));
+
+        JNI.CheckExceptionAndThrow();
     }
 
-    private static void ResolveJavaVM()
-    {
-        Type jniType = Type.GetType("JNISharp.NativeInterface.JNI, JNISharp");
-
-        FieldInfo lastVmPtrField = jniType.GetField("lastVmPtr", allBindingFlags);
-
-        javaVM = (IntPtr)lastVmPtrField.GetValue(null);
-    }
-
-    private static void InvokeNativeJNIOnLoad()
+    private static void InvokeJNIOnLoad()
     {
         IntPtr onLoadPtr = MelonLoader.NativeLibrary.GetExport(EOSSDKLoader.LibraryPtr, "JNI_OnLoad");
 
         var onLoad = Marshal.GetDelegateForFunctionPointer<JNI_OnLoadDelegate>(onLoadPtr);
 
-        int result = onLoad(javaVM, IntPtr.Zero);
+        int result = onLoad(JNI.JavaVMPtr, IntPtr.Zero);
     }
 
-    private static void LoadEOSNativeLibrary()
+    private static void LoadNativeLibrary()
     {
-        unityPlayerClass = JNI.FindClass("com/unity3d/player/UnityPlayer");
-
         JFieldID activityField = JNI.GetStaticFieldID(unityPlayerClass, "currentActivity", "Landroid/app/Activity;");
 
         JObject activity = JNI.GetStaticObjectField<JObject>(unityPlayerClass, activityField);
@@ -134,40 +152,5 @@ public static class EOSJNI
         JMethodID initMethod = eosSdkClass.GetStaticMethodID("init", "(Landroid/app/Activity;)V");
 
         JNI.CallStaticVoidMethod(eosSdkClass, initMethod, activity);
-    }
-
-    private static void InjectDex(string dexPath)
-    {
-        JClass threadClass = JNI.FindClass("java/lang/Thread");
-
-        JMethodID currentThreadMethod = threadClass.GetStaticMethodID("currentThread", "()Ljava/lang/Thread;");
-
-        JObject currentThread = JNI.CallStaticObjectMethod<JObject>(threadClass, currentThreadMethod);
-
-        JMethodID getContextClassLoaderMethod = threadClass.GetMethodID("getContextClassLoader", "()Ljava/lang/ClassLoader;");
-
-        JObject classLoader = JNI.CallObjectMethod<JObject>(currentThread, getContextClassLoaderMethod);
-
-        JClass fileClass = JNI.FindClass("java/io/File");
-
-        JMethodID fileConstructor = fileClass.GetMethodID("<init>", "(Ljava/lang/String;)V");
-
-        JObject dexPathString = JNI.NewString(dexPath);
-
-        JObject dexFile = JNI.NewObject<JObject>(fileClass, fileConstructor, new JValue(dexPathString));
-
-        JClass baseDexClassLoaderClass = JNI.FindClass("dalvik/system/BaseDexClassLoader");
-
-        JFieldID pathListField = baseDexClassLoaderClass.GetFieldID("pathList", "Ldalvik/system/DexPathList;");
-
-        JObject pathList = JNI.GetObjectField<JObject>(classLoader, pathListField);
-
-        JClass dexPathListClass = JNI.FindClass("dalvik/system/DexPathList");
-
-        JMethodID addDexPathMethod = dexPathListClass.GetMethodID("addDexPath", "(Ljava/lang/String;Ljava/io/File;)V");
-
-        JNI.CallVoidMethod(pathList, addDexPathMethod, new JValue(dexPathString), new JValue(dexFile));
-
-        JNI.CheckExceptionAndThrow();
     }
 }

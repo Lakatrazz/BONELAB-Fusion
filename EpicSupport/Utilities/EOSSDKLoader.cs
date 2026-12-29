@@ -3,7 +3,7 @@
 using LabFusion.Data;
 using LabFusion.Utilities;
 
-namespace MarrowFusion.Epic.Utilities;
+namespace MarrowFusion.Epic;
 
 public static class EOSSDKLoader
 {
