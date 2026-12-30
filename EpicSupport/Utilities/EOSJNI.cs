@@ -3,6 +3,7 @@
 using LabFusion.Data;
 
 using System.Runtime.InteropServices;
+using MelonLoader.Utils;
 
 namespace MarrowFusion.Epic;
 
@@ -10,11 +11,8 @@ public static class EOSJNI
 {
     public static bool IsInitialized { get; private set; } = false;
 
-    private static JClass eosSdkClass;
     private static JClass unityPlayerClass;
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int JNI_OnLoadDelegate(IntPtr javaVM, IntPtr reserved);
+    private static JClass eosSdkClass;
 
     public static string GetDexRelativePath() => EpicResourcePaths.DexRelativePath;
 
@@ -70,9 +68,15 @@ public static class EOSJNI
 
             unityPlayerClass = JNI.FindClass("com/unity3d/player/UnityPlayer");
             eosSdkClass = JNI.FindClass("com/epicgames/mobile/eossdk/EOSSDK");
+            
+            if (unityPlayerClass == null || eosSdkClass == null)
+            {
+                EpicModule.Logger.Error("Failed to find required Java classes for EOS SDK initialization.");
+                return;
+            }
 
-            InvokeJNIOnLoad();
-            LoadNativeLibrary();
+            InvokeJNIOnLoad(EOSSDKLoader.LibraryPtr);
+            LoadJavaNativeLibrary(Path.GetFileName(EOSSDKLoader.GetSDKAbsolutePath()));
             InitializeEOS();
             
             IsInitialized = true;
@@ -81,6 +85,11 @@ public static class EOSJNI
         {
             EpicModule.Logger.LogException("EOS JNI Initialization", e);
             IsInitialized = false;
+
+            if (e is JThrowableException throwableException)
+            {
+                throwableException.Throwable?.Dispose();
+            }
         }
     }
     
@@ -90,19 +99,19 @@ public static class EOSJNI
 
         JMethodID currentThreadMethod = threadClass.GetStaticMethodID("currentThread", "()Ljava/lang/Thread;");
 
-        JObject currentThread = JNI.CallStaticObjectMethod<JObject>(threadClass, currentThreadMethod);
+        using JObject currentThread = JNI.CallStaticObjectMethod<JObject>(threadClass, currentThreadMethod);
 
         JMethodID getContextClassLoaderMethod = threadClass.GetMethodID("getContextClassLoader", "()Ljava/lang/ClassLoader;");
 
-        JObject classLoader = JNI.CallObjectMethod<JObject>(currentThread, getContextClassLoaderMethod);
+        using JObject classLoader = JNI.CallObjectMethod<JObject>(currentThread, getContextClassLoaderMethod);
 
-        JObject dexPathString = JNI.NewString(dexPath);
+        using JString dexPathString = JNI.NewString(dexPath);
 
         JClass baseDexClassLoaderClass = JNI.FindClass("dalvik/system/BaseDexClassLoader");
 
         JFieldID pathListField = baseDexClassLoaderClass.GetFieldID("pathList", "Ldalvik/system/DexPathList;");
 
-        JObject pathList = JNI.GetObjectField<JObject>(classLoader, pathListField);
+        using JObject pathList = JNI.GetObjectField<JObject>(classLoader, pathListField);
 
         JClass dexPathListClass = JNI.FindClass("dalvik/system/DexPathList");
 
@@ -112,42 +121,38 @@ public static class EOSJNI
 
         JNI.CheckExceptionAndThrow();
     }
-
-    private static void InvokeJNIOnLoad()
+    
+    // must be called after a call to MelonLoader.NativeLibrary.LoadLib as LoadLib will copy the library to the correct location
+    private static void LoadJavaNativeLibrary(string libraryName)
     {
-        IntPtr onLoadPtr = MelonLoader.NativeLibrary.GetExport(EOSSDKLoader.LibraryPtr, "JNI_OnLoad");
+        string libraryPath = $"/data/data/{MelonEnvironment.PackageName}/{libraryName}";
+
+        JClass systemClass = JNI.FindClass("java/lang/System");
+
+        JMethodID loadMethod = JNI.GetStaticMethodID(systemClass, "load", "(Ljava/lang/String;)V");
+
+        using JString libraryPathString = JNI.NewString(libraryPath);
+
+        JNI.CallStaticVoidMethod(systemClass, loadMethod, new JValue(libraryPathString));
+    }
+    
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int JNI_OnLoadDelegate(IntPtr javaVM, IntPtr reserved);
+    
+    private static void InvokeJNIOnLoad(IntPtr libraryPtr)
+    {
+        IntPtr onLoadPtr = MelonLoader.NativeLibrary.GetExport(libraryPtr, "JNI_OnLoad");
 
         var onLoad = Marshal.GetDelegateForFunctionPointer<JNI_OnLoadDelegate>(onLoadPtr);
 
         int result = onLoad(JNI.JavaVMPtr, IntPtr.Zero);
     }
 
-    private static void LoadNativeLibrary()
-    {
-        JFieldID activityField = JNI.GetStaticFieldID(unityPlayerClass, "currentActivity", "Landroid/app/Activity;");
-
-        JObject activity = JNI.GetStaticObjectField<JObject>(unityPlayerClass, activityField);
-
-        JClass contextClass = JNI.FindClass("android/content/Context");
-
-        JMethodID getPackageNameMethod = JNI.GetMethodID(contextClass, "getPackageName", "()Ljava/lang/String;");
-
-        JString packageNameObject = JNI.CallObjectMethod<JString>(activity, getPackageNameMethod);
-        
-        string libraryPath = $"/data/data/{packageNameObject.GetString()}/libEOSSDK.so";
-
-        JClass systemClass = JNI.FindClass("java/lang/System");
-
-        JMethodID loadMethod = JNI.GetStaticMethodID(systemClass, "load", "(Ljava/lang/String;)V");
-
-        JNI.CallStaticVoidMethod(systemClass, loadMethod, JNI.NewString(libraryPath));
-    }
-
     private static void InitializeEOS()
     {
         JFieldID activityField = JNI.GetStaticFieldID(unityPlayerClass, "currentActivity", "Landroid/app/Activity;");
 
-        JObject activity = JNI.GetStaticObjectField<JObject>(unityPlayerClass, activityField);
+        using JObject activity = JNI.GetStaticObjectField<JObject>(unityPlayerClass, activityField);
 
         JMethodID initMethod = eosSdkClass.GetStaticMethodID("init", "(Landroid/app/Activity;)V");
 
