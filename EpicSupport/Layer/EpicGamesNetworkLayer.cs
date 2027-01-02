@@ -1,13 +1,13 @@
 ﻿using Epic.OnlineServices;
 using LabFusion.Network;
 using LabFusion.Utilities;
-using MarrowFusion.Epic.Utilities;
 
 namespace MarrowFusion.Epic;
 
 // TODO: Add on pre client connection stuff
 // - Check if logged in via epic
 // - Check for active sanctions
+// TODO: Add friend check. Needs to be async
 
 public class EpicGamesNetworkLayer : NetworkLayer
 {
@@ -28,6 +28,8 @@ public class EpicGamesNetworkLayer : NetworkLayer
     public override NetworkLobby Lobby => Runtime?.Lobby?.CurrentLobby;
 
     public override Matchmaker Matchmaker => _matchmaker;
+    
+    public override bool IsFriendsListSupported => true;
     
     public EpicAccountId ClientEpicAccountId { get; private set; }
     public ProductUserId ClientProductUserId { get; private set; }

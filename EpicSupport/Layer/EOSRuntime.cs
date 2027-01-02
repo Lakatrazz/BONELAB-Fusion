@@ -6,6 +6,8 @@ internal class EOSRuntime
     internal EOSAuth Auth { get; private set; }
     internal EOSUserInfo UserInfo { get; private set; }
     internal EOSFriends Friends { get; private set; }
+    internal EOSPresence Presence { get; private set; }
+    internal EOSMetrics Metrics { get; private set; }
     internal EOSConnect Connect { get; private set; }
     internal EOSP2P P2P { get; private set; }
     internal EOSLobby Lobby { get; private set; }
@@ -32,6 +34,16 @@ internal class EOSRuntime
         Friends = new EOSFriends(this, Platform.PlatformInterface.GetFriendsInterface(), Auth.LocalAccountId);
         
         if (!await Friends.InitializeAsync())
+            return false;
+        
+        Presence = new EOSPresence(this, Platform.PlatformInterface.GetPresenceInterface(), Auth.LocalAccountId);
+
+        if (!await Presence.InitializeAsync())
+            return false;
+        
+        Metrics = new EOSMetrics(this, Platform.PlatformInterface.GetMetricsInterface(), Auth.LocalAccountId);
+
+        if (!await Metrics.InitializeAsync())
             return false;
 
         Connect = new EOSConnect(this, Platform.PlatformInterface.GetConnectInterface());
@@ -68,6 +80,8 @@ internal class EOSRuntime
         Auth?.Tick();
         UserInfo?.Tick();
         Friends?.Tick();
+        Presence?.Tick();
+        Metrics?.Tick();
         Connect?.Tick();
         P2P?.Tick();
         Lobby?.Tick();
@@ -82,6 +96,8 @@ internal class EOSRuntime
         Lobby?.Shutdown();
         P2P?.Shutdown();
         Connect?.Shutdown();
+        Metrics?.Shutdown();
+        Presence?.Shutdown();
         Friends?.Shutdown();
         UserInfo?.Shutdown();
         Auth?.Shutdown();
