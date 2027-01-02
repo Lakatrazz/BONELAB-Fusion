@@ -8,6 +8,8 @@ namespace MarrowFusion.Epic;
 
 internal class EOSAuth : EOSInterface
 {
+    private const AuthScopeFlags ScopeFlags = AuthScopeFlags.BasicProfile | AuthScopeFlags.FriendsList | AuthScopeFlags.Presence;
+    
     internal EOSRuntime Runtime;
     internal AuthInterface AuthInterface;
     internal EpicAccountId LocalAccountId;
@@ -67,7 +69,7 @@ internal class EOSAuth : EOSInterface
                 Type = type,
                 Token = null,
             },
-            ScopeFlags = AuthScopeFlags.BasicProfile | AuthScopeFlags.FriendsList
+            ScopeFlags = ScopeFlags
         };
  
         AuthInterface.Login(ref options, null, (ref LoginCallbackInfo data) =>

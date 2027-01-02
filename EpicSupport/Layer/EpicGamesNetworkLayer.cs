@@ -28,6 +28,8 @@ public class EpicGamesNetworkLayer : NetworkLayer
 
     public override Matchmaker Matchmaker => _matchmaker;
     
+    public override bool IsFriendsListSupported => true;
+    
     public EpicAccountId ClientEpicAccountId { get; private set; }
     public ProductUserId ClientProductUserId { get; private set; }
     
