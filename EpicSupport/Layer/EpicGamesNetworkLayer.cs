@@ -7,6 +7,7 @@ namespace MarrowFusion.Epic;
 // TODO: Add on pre client connection stuff
 // - Check if logged in via epic
 // - Check for active sanctions
+// TODO: Add friend check. Needs to be async
 
 public class EpicGamesNetworkLayer : NetworkLayer
 {
