@@ -2,9 +2,6 @@
 
 internal class EOSRuntime
 {
-    internal static event Action OnRuntimeInitialized;
-    internal static event Action OnRuntimeShutdown;
-    
     internal EOSPlatform Platform { get; private set; }
     internal EOSAuth Auth { get; private set; }
     internal EOSUserInfo UserInfo { get; private set; }
@@ -67,8 +64,6 @@ internal class EOSRuntime
         
         if (!await Reports.InitializeAsync())
             return false;
-        
-        OnRuntimeInitialized?.Invoke();
 
         return true;
     }
@@ -99,7 +94,5 @@ internal class EOSRuntime
         UserInfo?.Shutdown();
         Auth?.Shutdown();
         Platform?.Shutdown();
-        
-        OnRuntimeShutdown?.Invoke();
     }
 }
